@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>移動範囲・プロファイリング円マップ v2</title>
+
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+
+  <style>
+    :root {
+      --bg-dark: #070b14;
+      --panel-bg: #0c1322;
+      --border: #1e2d4a;
+      --cyan: #00e5ff;
+      --red: #ff1744;
+      --amber: #ff9100;
+      --purple: #d500f9;
+      --text: #e2e8f0;
+      --text-muted: #7b8ba5;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: "Consolas", "Meiryo", monospace;
+      background-color: var(--bg-dark);
+      color: var(--text);
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    #sidebar {
+      width: 420px;
+      min-width: 330px;
+      background: var(--panel-bg);
+      border-right: 1px solid var(--border);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+      box-shadow: 4px 0 20px rgba(0, 0, 0, 0.6);
+      z-index: 1000;
+    }
+
+    .header { border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+    .header .badge {
+      display: inline-block; font-size: 10px; letter-spacing: 1.5px;
+      color: var(--red); border: 1px solid var(--red); padding: 2px 6px;
+      margin-bottom: 4px; background: rgba(255, 23, 68, 0.12);
+    }
+    .header h1 { font-size: 16px; color: var(--cyan); letter-spacing: 1px; }
+
+    .hint {
+      font-size: 11px; color: var(--amber);
+      background: rgba(255, 145, 0, 0.08); border-left: 3px solid var(--amber);
+      padding: 6px 8px; line-height: 1.4;
+    }
+
+    .control-group { display: flex; flex-direction: column; gap: 4px; }
+    .row { display: flex; gap: 8px; }
+    .row .control-group { flex: 1; }
+    label { font-size: 11px; color: var(--text-muted); }
+
+    input[type="text"], input[type="number"], input[type="time"], select, input[type="range"] {
+      width: 100%; background: #070b14; color: var(--text);
+      border: 1px solid var(--border); padding: 6px 8px;
+      font-family: inherit; font-size: 12px; outline: none;
+    }
+    input:focus, select:focus { border-color: var(--cyan); }
+
+    .search-row { display: flex; gap: 6px; }
+    .search-row input { flex: 1; }
+
+    button.sub-btn, button.warn-btn {
+      background: #132038; color: var(--cyan); border: 1px solid var(--cyan);
+      padding: 6px 10px; font-family: inherit; font-size: 11px; cursor: pointer;
+      white-space: nowrap;
+    }
+    button.sub-btn:hover { background: var(--cyan); color: #070b14; }
+    button.warn-btn { color: var(--red); border-color: var(--red); background: rgba(255,23,68,0.08); }
+    button.warn-btn:hover { background: var(--red); color: #fff; }
+
+    .search-status { font-size: 11px; color: var(--text-muted); min-height: 13px; }
+
+    .range-header { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .inline-num { display: flex; align-items: center; gap: 4px; width: 95px; }
+    .inline-num input { padding: 3px 6px; text-align: right; }
+    .range-value { color: var(--cyan); font-weight: bold; font-size: 11px; }
+
+    button#scanBtn {
+      width: 100%; padding: 9px; background: rgba(0, 229, 255, 0.15);
+      color: var(--cyan); border: 1px solid var(--cyan); font-family: inherit;
+      font-size: 13px; font-weight: bold; letter-spacing: 2px; cursor: pointer;
+    }
+    button#scanBtn:hover { background: var(--cyan); color: #070b14; }
+
+    /* 目撃リスト */
+    .witness-box {
+      background: #070b14; border: 1px solid var(--border); padding: 8px;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .witness-header { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--cyan); }
+    .witness-list { display: flex; flex-direction: column; gap: 4px; max-height: 120px; overflow-y: auto; }
+    .witness-item {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 11px; background: rgba(255,255,255,0.03); border: 1px solid var(--border);
+      padding: 4px 6px; gap: 6px;
+    }
+    .witness-item button {
+      background: none; border: 1px solid var(--red); color: var(--red);
+      font-size: 10px; padding: 1px 5px; cursor: pointer;
+    }
+
+    /* 凡例 */
+    .legend-box {
+      background: #070b14; border: 1px solid var(--border); padding: 8px;
+      display: flex; flex-direction: column; gap: 5px; font-size: 11px; line-height: 1.35;
+    }
+    .legend-item { display: flex; align-items: flex-start; gap: 7px; }
+    .dot { width: 11px; height: 11px; border-radius: 50%; margin-top: 2px; flex-shrink: 0; }
+    .dot.red { background: rgba(255, 23, 68, 0.75); border: 2px solid #ff1744; }
+    .dot.amber { background: rgba(255, 145, 0, 0.55); border: 2px solid #ff9100; }
+    .dot.cyan { background: rgba(0, 229, 255, 0.35); border: 2px dashed #00e5ff; }
+    .dot.purple { background: rgba(213, 0, 249, 0.65); border: 2px solid #ea80fc; }
+
+    .result-box {
+      background: #070b14; border: 1px solid var(--border); padding: 10px;
+      display: flex; flex-direction: column; gap: 7px; margin-top: auto;
+    }
+    .result-title { font-size: 11px; color: var(--cyan); border-bottom: 1px dashed var(--border); padding-bottom: 4px; }
+    .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; text-align: center; }
+    .metric-card { background: rgba(255,255,255,0.03); border: 1px solid var(--border); padding: 6px 4px; }
+    .metric-card .val { font-size: 14px; font-weight: bold; }
+    .metric-card.highlight .val { color: var(--red); }
+    .metric-card .lbl { font-size: 10px; color: var(--text-muted); margin-top: 2px; }
+    .sub-info, .coords { font-size: 11px; color: var(--text-muted); }
+    .profile-text { font-size: 11px; line-height: 1.5; color: #cbd5e1; border-left: 3px solid var(--cyan); padding-left: 8px; }
+
+    #map { flex: 1; height: 100%; background: #1a2230; }
+    #map.dark-mode .leaflet-tile-pane {
+      filter: invert(100%) hue-rotate(180deg) brightness(88%) contrast(112%) saturate(65%);
+    }
+
+    .pulse-marker { position: relative; width: 18px; height: 18px; }
+    .pulse-core {
+      position: absolute; top: 50%; left: 50%; width: 10px; height: 10px;
+      background: var(--red); border: 2px solid #fff; border-radius: 50%;
+      transform: translate(-50%, -50%); box-shadow: 0 0 10px var(--red);
+    }
+    .pulse-ring {
+      position: absolute; top: 50%; left: 50%; width: 38px; height: 38px;
+      border: 2px solid var(--red); border-radius: 50%;
+      transform: translate(-50%, -50%); animation: pulse 1.8s ease-out infinite;
+    }
+    @keyframes pulse {
+      0% { transform: translate(-50%, -50%) scale(0.3); opacity: 1; }
+      100% { transform: translate(-50%, -50%) scale(1.8); opacity: 0; }
+    }
+
+    @media (max-width: 768px) {
+      body { flex-direction: column-reverse; }
+      #sidebar { width: 100%; height: 55%; border-right: none; border-top: 1px solid var(--border); }
+      #map { height: 45%; }
+    }
+  </style>
+</head>
+<body>
+
+  <aside id="sidebar">
+    <div class="header">
+      <div class="badge">LIVE PROFILING v2</div>
+      <h1>捜索範囲・行動予測マップ</h1>
+    </div>
+
+    <div class="control-group">
+      <label for="searchInput">場所・駅名で検索（例：三宮駅 / 渋谷駅）</label>
+      <div class="search-row">
+        <input type="text" id="searchInput" placeholder="地名・施設名を入力..." />
+        <button class="sub-btn" id="searchBtn">検索</button>
+      </div>
+      <div class="search-status" id="searchStatus"></div>
+    </div>
+
+    <div class="hint">
+      地図クリックで起点移動。「+ 目撃追加」で複数地点を登録すると交差エリア（紫）を算出します。
+    </div>
+
+    <div class="row">
+      <div class="control-group">
+        <label for="gender">性別</label>
+        <select id="gender">
+          <option value="unknown">不明</option>
+          <option value="male">男性</option>
+          <option value="female">女性</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label for="age">年齢層</label>
+        <select id="age">
+          <option value="teen">10代</option>
+          <option value="20_30" selected>20〜30代</option>
+          <option value="40_50">40〜50代</option>
+          <option value="60plus">60代以上</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label for="exactAge">詳細年齢</label>
+        <input type="number" id="exactAge" min="5" max="110" placeholder="例: 17" />
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="control-group">
+        <label for="timeOfDay">時間帯</label>
+        <select id="timeOfDay">
+          <option value="morning">早朝 (5〜8時)</option>
+          <option value="day" selected>日中 (9〜16時)</option>
+          <option value="evening">夕方 (17〜20時)</option>
+          <option value="night">深夜 (21〜4時)</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label for="transport">移動手段</label>
+        <select id="transport">
+          <option value="walk" selected>徒歩</option>
+          <option value="bike">自転車</option>
+          <option value="transit">電車・バス</option>
+          <option value="car">車</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="control-group">
+        <div class="range-header">
+          <label for="minutesInput">経過時間（分）</label>
+          <div class="inline-num">
+            <input type="number" id="minutesInput" min="1" max="1440" value="20" />
+          </div>
+        </div>
+        <input type="range" id="minutes" min="5" max="120" step="1" value="20" />
+      </div>
+      <div class="control-group">
+        <div class="range-header">
+          <label for="marginInput">誤差帯 (±分)</label>
+          <div class="inline-num">
+            <input type="number" id="marginInput" min="0" max="60" value="5" />
+          </div>
+        </div>
+        <input type="range" id="marginRange" min="0" max="30" step="1" value="5" />
+      </div>
+    </div>
+
+    <div class="control-group" id="signalGroup">
+      <div class="range-header">
+        <label for="signalDensity">信号密度（1kmあたりの待ち目安）</label>
+        <span class="range-value" id="signalVal">標準（約1.5分/km）</span>
+      </div>
+      <input type="range" id="signalDensity" min="0" max="3" step="1" value="1" />
+    </div>
+
+    <div class="row">
+      <button id="scanBtn">解析・スキャン実行</button>
+      <button class="sub-btn" id="addWitnessBtn">+ 目撃追加</button>
+    </div>
+
+    <!-- 複数目撃リスト -->
+    <div class="witness-box">
+      <div class="witness-header">
+        <span>目撃ポイント一覧（<span id="witnessCount">0</span>件）</span>
+        <button class="warn-btn" id="clearWitnessBtn">全消去</button>
+      </div>
+      <div class="row" style="align-items:center;">
+        <label for="witnessTime" style="white-space:nowrap;">目撃時刻:</label>
+        <input type="time" id="witnessTime" value="14:00" />
+      </div>
+      <div class="witness-list" id="witnessList"></div>
+    </div>
+
+    <!-- 凡例 -->
+    <div class="legend-box">
+      <div class="legend-item">
+        <span class="dot red"></span>
+        <span><strong>赤（高確率）</strong>：誤差下限ベースの60%圏。最優先捜索。</span>
+      </div>
+      <div class="legend-item">
+        <span class="dot amber"></span>
+        <span><strong>橙（中確率・基準）</strong>：入力時間ベースの到達圏。</span>
+      </div>
+      <div class="legend-item">
+        <span class="dot cyan"></span>
+        <span><strong>青（限界・誤差上限）</strong>：+誤差帯を含めた理論上限。</span>
+      </div>
+      <div class="legend-item">
+        <span class="dot purple"></span>
+        <span><strong>紫（交差エリア）</strong>：複数目撃の到達圏が重なる絞り込み領域。</span>
+      </div>
+    </div>
+
+    <div class="result-box">
+      <div class="result-title">▶ PROFILING OUTPUT</div>
+      <div class="metrics">
+        <div class="metric-card">
+          <div class="val" id="speedOut">4.1</div>
+          <div class="lbl">実効速度 (km/h)</div>
+        </div>
+        <div class="metric-card highlight">
+          <div class="val" id="radiusOut">1.20</div>
+          <div class="lbl">基準半径 (km)</div>
+        </div>
+        <div class="metric-card">
+          <div class="val" id="bandOut">±0.30</div>
+          <div class="lbl">誤差帯 (km)</div>
+        </div>
+      </div>
+      <div class="sub-info" id="signalLossOut">信号・停止ロス: -</div>
+      <div class="sub-info" id="overlapOut">交差判定: 目撃2件以上で算出</div>
+      <div class="coords" id="coordsOut">起点座標: 34.6937, 135.1955</div>
+      <div class="profile-text" id="profileText">解析待機中...</div>
+    </div>
+  </aside>
+
+  <main id="map"></main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script>
+    let originLatLng = [34.6937, 135.1955];
+    const witnesses = []; // { id, latlng, time, minutes, margin, radiusKm, maxRadiusKm }
+
+    const map = L.map("map", { zoomControl: true }).setView(originLatLng, 14);
+
+    const gsiStd = L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png", {
+      attribution: "<a href='https://maps.gsi.go.jp/development/ichiran.html' target='_blank' rel='noopener'>地理院タイル（標準）</a>",
+      maxZoom: 18,
+    });
+    const gsiPale = L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png", {
+      attribution: "<a href='https://maps.gsi.go.jp/development/ichiran.html' target='_blank' rel='noopener'>地理院タイル（淡色）</a>",
+      maxZoom: 18,
+    });
+    const gsiPhoto = L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg", {
+      attribution: "<a href='https://maps.gsi.go.jp/development/ichiran.html' target='_blank' rel='noopener'>地理院タイル（写真）</a>",
+      maxZoom: 18,
+    });
+    gsiStd.addTo(map);
+
+    L.control.layers(
+      { "標準地図（普通）": gsiStd, "淡色地図": gsiPale, "航空写真": gsiPhoto },
+      null,
+      { position: "topright" }
+    ).addTo(map);
+
+    const darkToggle = L.control({ position: "topright" });
+    darkToggle.onAdd = function () {
+      const btn = L.DomUtil.create("button", "leaflet-bar");
+      btn.textContent = "DARK ON/OFF";
+      btn.style.cssText =
+        "background:#0c1322;color:#00e5ff;border:1px solid #00e5ff;padding:6px 10px;cursor:pointer;font-family:monospace;font-size:11px;";
+      L.DomEvent.disableClickPropagation(btn);
+      btn.onclick = () => document.getElementById("map").classList.toggle("dark-mode");
+      return btn;
+    };
+    darkToggle.addTo(map);
+
+    const pulseIcon = L.divIcon({
+      className: "pulse-marker",
+      html: '<div class="pulse-ring"></div><div class="pulse-core"></div>',
+      iconSize: [18, 18],
+      iconAnchor: [9, 9],
+    });
+    const originMarker = L.marker(originLatLng, { icon: pulseIcon }).addTo(map);
+
+    // 不確実性3層（青: 限界上限 / 橙: 基準 / 赤: 高確率60%）
+    const maxCircle = L.circle(originLatLng, {
+      color: "#00e5ff", weight: 2.5, dashArray: "8, 6", fillColor: "#00e5ff", fillOpacity: 0.16, radius: 1000,
+    }).addTo(map);
+    const midCircle = L.circle(originLatLng, {
+      color: "#ff9100", weight: 2.5, fillColor: "#ff9100", fillOpacity: 0.25, radius: 800,
+    }).addTo(map);
+    const coreCircle = L.circle(originLatLng, {
+      color: "#ff1744", weight: 3, fillColor: "#ff1744", fillOpacity: 0.45, radius: 500,
+    }).addTo(map);
+
+    const witnessLayerGroup = L.layerGroup().addTo(map);
+    const overlapLayerGroup = L.layerGroup().addTo(map);
+
+    // DOM参照
+    const searchInputEl = document.getElementById("searchInput");
+    const searchBtn = document.getElementById("searchBtn");
+    const searchStatusEl = document.getElementById("searchStatus");
+    const genderEl = document.getElementById("gender");
+    const ageEl = document.getElementById("age");
+    const exactAgeEl = document.getElementById("exactAge");
+    const timeOfDayEl = document.getElementById("timeOfDay");
+    const transportEl = document.getElementById("transport");
+    const minutesEl = document.getElementById("minutes");
+    const minutesInputEl = document.getElementById("minutesInput");
+    const marginRangeEl = document.getElementById("marginRange");
+    const marginInputEl = document.getElementById("marginInput");
+    const signalGroupEl = document.getElementById("signalGroup");
+    const signalDensityEl = document.getElementById("signalDensity");
+    const signalValEl = document.getElementById("signalVal");
+    const scanBtn = document.getElementById("scanBtn");
+    const addWitnessBtn = document.getElementById("addWitnessBtn");
+    const clearWitnessBtn = document.getElementById("clearWitnessBtn");
+    const witnessTimeEl = document.getElementById("witnessTime");
+    const witnessListEl = document.getElementById("witnessList");
+    const witnessCountEl = document.getElementById("witnessCount");
+
+    const speedOut = document.getElementById("speedOut");
+    const radiusOut = document.getElementById("radiusOut");
+    const bandOut = document.getElementById("bandOut");
+    const signalLossOut = document.getElementById("signalLossOut");
+    const overlapOut = document.getElementById("overlapOut");
+    const coordsOut = document.getElementById("coordsOut");
+    const profileText = document.getElementById("profileText");
+
+    const baseSpeeds = { walk: 4.8, bike: 15.0, transit: 35.0, car: 30.0 };
+    const ageFactor = { teen: 1.05, "20_30": 1.0, "40_50": 0.92, "60plus": 0.8 };
+    const signalPresets = [
+      { label: "少ない（約0.5分/km）", minPerKm: 0.5 },
+      { label: "標準（約1.5分/km）", minPerKm: 1.5 },
+      { label: "多い（約2.8分/km）", minPerKm: 2.8 },
+      { label: "繁華街・過密（約4.2分/km）", minPerKm: 4.2 },
+    ];
+
+    function getExactAgeMultiplier(exactAge, fallbackGroup) {
+      if (!exactAge || isNaN(exactAge)) return ageFactor[fallbackGroup];
+      if (exactAge <= 12) return 0.92;
+      if (exactAge <= 19) return 1.07;
+      if (exactAge <= 35) return 1.02;
+      if (exactAge <= 49) return 0.96;
+      if (exactAge <= 64) return 0.88;
+      if (exactAge <= 75) return 0.78;
+      return 0.68;
+    }
+
+    function computeRadius(minutes, gender, age, exactAge, timeOfDay, transport, densityIdx) {
+      let walkBikeSpeed = baseSpeeds[transport];
+      if (transport === "walk" || transport === "bike") {
+        walkBikeSpeed *= getExactAgeMultiplier(exactAge, age);
+        if (gender === "male") walkBikeSpeed *= 1.03;
+        if (gender === "female") walkBikeSpeed *= 0.97;
+        if (timeOfDay === "day") walkBikeSpeed *= 0.95;
+      }
+
+      const timeSignalFactor = { morning: 1.15, day: 1.0, evening: 1.25, night: 0.35 }[timeOfDay];
+      const preset = signalPresets[densityIdx];
+
+      if (transport === "walk" || transport === "bike") {
+        const signalMinPerKm = preset.minPerKm * timeSignalFactor * (transport === "bike" ? 1.1 : 1.0);
+        const radiusKm = minutes / (60 / walkBikeSpeed + signalMinPerKm);
+        const effectiveSpeed = radiusKm / (minutes / 60);
+        return { radiusKm, effectiveSpeed, signalLossMin: radiusKm * signalMinPerKm, preset };
+      } else {
+        let speed = baseSpeeds[transport];
+        if (transport === "car") {
+          if (timeOfDay === "night") speed *= 1.25;
+          if (timeOfDay === "morning" || timeOfDay === "evening") speed *= 0.85;
+        }
+        return { radiusKm: speed * (minutes / 60), effectiveSpeed: speed, signalLossMin: 0, preset };
+      }
+    }
+
+    // 2点間の距離（km, ハーバーサイン）
+    function haversineKm(a, b) {
+      const R = 6371;
+      const toRad = (d) => (d * Math.PI) / 180;
+      const dLat = toRad(b[0] - a[0]);
+      const dLon = toRad(b[1] - a[1]);
+      const h =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(a[0])) * Math.cos(toRad(b[0])) * Math.sin(dLon / 2) ** 2;
+      return 2 * R * Math.asin(Math.sqrt(h));
+    }
+
+    // 複数目撃の重なり（交差セル）を描画
+    function renderWitnessesAndOverlap() {
+      witnessLayerGroup.clearLayers();
+      overlapLayerGroup.clearLayers();
+      witnessCountEl.textContent = witnesses.length;
+      witnessListEl.innerHTML = "";
+
+      witnesses.forEach((w, idx) => {
+        const row = document.createElement("div");
+        row.className = "witness-item";
+        row.innerHTML = `<span>#${idx + 1} ${w.time} (${w.minutes}分±${w.margin}分)</span>`;
+        const delBtn = document.createElement("button");
+        delBtn.textContent = "削除";
+        delBtn.onclick = () => {
+          const i = witnesses.findIndex((x) => x.id === w.id);
+          if (i !== -1) witnesses.splice(i, 1);
+          renderWitnessesAndOverlap();
+        };
+        row.appendChild(delBtn);
+        witnessListEl.appendChild(row);
+
+        L.circleMarker(w.latlng, { radius: 6, color: "#ea80fc", fillColor: "#d500f9", fillOpacity: 0.9 })
+          .bindTooltip(`目撃 #${idx + 1} (${w.time})`)
+          .addTo(witnessLayerGroup);
+
+        L.circle(w.latlng, {
+          color: "#d500f9", weight: 1.5, dashArray: "4, 4", fillColor: "#d500f9", fillOpacity: 0.08,
+          radius: w.maxRadiusKm * 1000,
+        }).addTo(witnessLayerGroup);
+      });
+
+      if (witnesses.length < 2) {
+        overlapOut.textContent = "交差判定: 目撃2件以上で算出";
+        return;
+      }
+
+      // バウンディングボックス内でグリッドサンプリングし、全目撃の最大円に含まれる点を抽出
+      let minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity;
+      witnesses.forEach((w) => {
+        const dLat = w.maxRadiusKm / 111;
+        const dLon = w.maxRadiusKm / (111 * Math.cos((w.latlng[0] * Math.PI) / 180));
+        minLat = Math.min(minLat, w.latlng[0] - dLat);
+        maxLat = Math.max(maxLat, w.latlng[0] + dLat);
+        minLon = Math.min(minLon, w.latlng[1] - dLon);
+        maxLon = Math.max(maxLon, w.latlng[1] + dLon);
+      });
+
+      const steps = 42;
+      const latStep = (maxLat - minLat) / steps;
+      const lonStep = (maxLon - minLon) / steps;
+      let hitCount = 0;
+
+      for (let i = 0; i <= steps; i++) {
+        for (let j = 0; j <= steps; j++) {
+          const pt = [minLat + i * latStep, minLon + j * lonStep];
+          const insideAll = witnesses.every((w) => haversineKm(pt, w.latlng) <= w.maxRadiusKm);
+          if (insideAll) {
+            hitCount++;
+            L.circleMarker(pt, {
+              radius: 5, stroke: false, fillColor: "#d500f9", fillOpacity: 0.55, interactive: false,
+            }).addTo(overlapLayerGroup);
+          }
+        }
+      }
+
+      if (hitCount === 0) {
+        overlapOut.textContent = "交差判定: 重なりなし（移動時間・手段を再確認）";
+      } else {
+        const approxArea = (hitCount * (latStep * 111) * (lonStep * 111 * Math.cos((originLatLng[0] * Math.PI) / 180))).toFixed(2);
+        overlapOut.textContent = `交差判定: 重なり検出（推定約 ${approxArea} km²）`;
+      }
+    }
+
+    async function searchLocation() {
+      const q = searchInputEl.value.trim();
+      if (!q) return;
+      searchStatusEl.textContent = "検索中...";
+      try {
+        const res = await fetch(`https://msearch.gsi.go.jp/address-search/AddressSearch?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        if (!data || data.length === 0) {
+          searchStatusEl.textContent = "該当する場所が見つかりませんでした。";
+          return;
+        }
+        const top = data[0];
+        const [lon, lat] = top.geometry.coordinates;
+        originLatLng = [lat, lon];
+        searchStatusEl.textContent = `移動: ${top.properties.title}`;
+        updateMap(true);
+      } catch {
+        searchStatusEl.textContent = "検索に失敗しました。";
+      }
+    }
+
+    searchBtn.addEventListener("click", searchLocation);
+    searchInputEl.addEventListener("keydown", (e) => { if (e.key === "Enter") searchLocation(); });
+
+    exactAgeEl.addEventListener("input", () => {
+      const a = parseInt(exactAgeEl.value, 10);
+      if (!isNaN(a)) {
+        if (a < 20) ageEl.value = "teen";
+        else if (a < 40) ageEl.value = "20_30";
+        else if (a < 60) ageEl.value = "40_50";
+        else ageEl.value = "60plus";
+      }
+      updateMap(false);
+    });
+
+    minutesEl.addEventListener("input", () => { minutesInputEl.value = minutesEl.value; updateMap(false); });
+    minutesInputEl.addEventListener("input", () => {
+      const v = parseInt(minutesInputEl.value, 10);
+      if (!isNaN(v) && v >= 1) minutesEl.value = Math.min(v, 1440);
+      updateMap(false);
+    });
+
+    marginRangeEl.addEventListener("input", () => { marginInputEl.value = marginRangeEl.value; updateMap(false); });
+    marginInputEl.addEventListener("input", () => {
+      const v = parseInt(marginInputEl.value, 10);
+      if (!isNaN(v) && v >= 0) marginRangeEl.value = Math.min(v, 60);
+      updateMap(false);
+    });
+
+    function updateMap(fitView = true) {
+      const gender = genderEl.value;
+      const age = ageEl.value;
+      const exactAge = parseInt(exactAgeEl.value, 10);
+      const timeOfDay = timeOfDayEl.value;
+      const transport = transportEl.value;
+      const minutes = Math.max(1, parseInt(minutesInputEl.value, 10) || 20);
+      const margin = Math.max(0, parseInt(marginInputEl.value, 10) || 0);
+      const densityIdx = parseInt(signalDensityEl.value, 10);
+
+      signalGroupEl.style.display = transport === "walk" || transport === "bike" ? "flex" : "none";
+
+      const base = computeRadius(minutes, gender, age, exactAge, timeOfDay, transport, densityIdx);
+      const low = computeRadius(Math.max(1, minutes - margin), gender, age, exactAge, timeOfDay, transport, densityIdx);
+      const high = computeRadius(minutes + margin, gender, age, exactAge, timeOfDay, transport, densityIdx);
+
+      signalValEl.textContent = base.preset.label;
+
+      originMarker.setLatLng(originLatLng);
+      maxCircle.setLatLng(originLatLng).setRadius(high.radiusKm * 1000);
+      midCircle.setLatLng(originLatLng).setRadius(base.radiusKm * 1000);
+      coreCircle.setLatLng(originLatLng).setRadius(low.radiusKm * 0.6 * 1000);
+
+      const bandKm = ((high.radiusKm - low.radiusKm) / 2).toFixed(2);
+      speedOut.textContent = base.effectiveSpeed.toFixed(1);
+      radiusOut.textContent = base.radiusKm.toFixed(2);
+      bandOut.textContent = `±${bandKm}`;
+      coordsOut.textContent = `起点座標: ${originLatLng[0].toFixed(4)}, ${originLatLng[1].toFixed(4)}`;
+
+      signalLossOut.textContent =
+        transport === "walk" || transport === "bike"
+          ? `信号・停止ロス: 約 ${base.signalLossMin.toFixed(1)} 分`
+          : "信号・停止ロス: 路線/渋滞補正に統合済み";
+
+      const ageLabel = !isNaN(exactAge) ? `${exactAge}歳` : ageEl.options[ageEl.selectedIndex].text;
+      profileText.textContent = `対象「${ageLabel}」・赤（高確率 ${(low.radiusKm * 0.6).toFixed(2)}km） / 橙（基準 ${base.radiusKm.toFixed(2)}km） / 青（上限 ${high.radiusKm.toFixed(2)}km）で算出。`;
+
+      if (fitView) map.fitBounds(maxCircle.getBounds(), { padding: [30, 30] });
+    }
+
+    addWitnessBtn.addEventListener("click", () => {
+      const gender = genderEl.value;
+      const age = ageEl.value;
+      const exactAge = parseInt(exactAgeEl.value, 10);
+      const timeOfDay = timeOfDayEl.value;
+      const transport = transportEl.value;
+      const minutes = Math.max(1, parseInt(minutesInputEl.value, 10) || 20);
+      const margin = Math.max(0, parseInt(marginInputEl.value, 10) || 0);
+      const densityIdx = parseInt(signalDensityEl.value, 10);
+
+      const base = computeRadius(minutes, gender, age, exactAge, timeOfDay, transport, densityIdx);
+      const high = computeRadius(minutes + margin, gender, age, exactAge, timeOfDay, transport, densityIdx);
+
+      witnesses.push({
+        id: Date.now() + Math.random(),
+        latlng: [...originLatLng],
+        time: witnessTimeEl.value || "--:--",
+        minutes,
+        margin,
+        radiusKm: base.radiusKm,
+        maxRadiusKm: high.radiusKm,
+      });
+      renderWitnessesAndOverlap();
+    });
+
+    clearWitnessBtn.addEventListener("click", () => {
+      witnesses.length = 0;
+      renderWitnessesAndOverlap();
+    });
+
+    map.on("click", (e) => {
+      originLatLng = [e.latlng.lat, e.latlng.lng];
+      updateMap(false);
+    });
+
+    [genderEl, ageEl, timeOfDayEl, transportEl, signalDensityEl].forEach((el) => {
+      el.addEventListener("change", () => updateMap(true));
+    });
+    scanBtn.addEventListener("click", () => updateMap(true));
+
+    updateMap(true);
+    renderWitnessesAndOverlap();
+  </script>
+</body>
+</html>
